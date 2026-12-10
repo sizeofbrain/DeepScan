@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { NavPageId, ThemeId } from '../../types/deepscan';
 import {
+  ActivityPulseIcon,
   ChevronDownIcon,
   ChevronUpIcon,
   GridFourIcon,
@@ -22,6 +23,22 @@ const THEME_OPTIONS: Array<{ id: ThemeId; label: string; primary: string; second
   { id: 'deep-emerald', label: 'Deep Emerald', primary: '#34D399', secondary: '#10241B' },
 ];
 
+const INTELLIGENCE_ITEMS: Array<[NavPageId, string]> = [
+  ['hardware-explorer', 'Hardware Explorer'],
+  ['sensors', 'Sensors'],
+  ['driver-intelligence', 'Driver Intelligence'],
+  ['kernel-system', 'Kernel & System'],
+  ['digital-components', 'Digital Components'],
+  ['network-analyzer', 'Network Analyzer'],
+  ['root-cause', 'Root Cause'],
+  ['failure-prediction', 'Predictions'],
+  ['repair-center', 'Repair Center'],
+  ['benchmark-lab', 'Benchmark Lab'],
+  ['system-changes', 'System Changes'],
+  ['security-center', 'Security Center'],
+  ['reports', 'Reports'],
+];
+
 export const Sidebar: React.FC<SidebarProps> = ({
   activePage,
   onNavigate,
@@ -30,12 +47,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const [myPcExpanded, setMyPcExpanded] = useState(false);
   const [optimizeExpanded, setOptimizeExpanded] = useState(true);
+  const [intelExpanded, setIntelExpanded] = useState(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
 
   const currentTheme = THEME_OPTIONS.find((t) => t.id === theme) || THEME_OPTIONS[0];
 
   const isMyPcActive = activePage === 'mypc' || activePage.startsWith('mypc-');
   const isOptimizeActive = activePage === 'optimize' || activePage.startsWith('optimize-');
+  const isIntelActive = INTELLIGENCE_ITEMS.some(([id]) => id === activePage);
 
   return (
     <aside className="sidebar" aria-label="Main navigation">
@@ -134,6 +153,39 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     ['optimize-tools', 'Tools'],
                   ] as Array<[NavPageId, string]>
                 ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`submenu-item-btn ${activePage === id ? 'active' : ''}`}
+                    onClick={() => onNavigate(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Intelligence (collapsible, collapsed by default to match reference) */}
+            <button
+              type="button"
+              className={`nav-item-btn ${isIntelActive ? 'active' : ''}`}
+              onClick={() => setIntelExpanded((prev) => !prev)}
+              aria-expanded={intelExpanded}
+            >
+              <span className="nav-item-left">
+                <ActivityPulseIcon size={15} color={isIntelActive ? '#10D48E' : '#8C92A3'} />
+                <span>Intelligence</span>
+              </span>
+              {intelExpanded ? (
+                <ChevronUpIcon size={12} color="#8C92A3" />
+              ) : (
+                <ChevronDownIcon size={12} color="#8C92A3" />
+              )}
+            </button>
+
+            {intelExpanded && (
+              <div className="submenu-list">
+                {INTELLIGENCE_ITEMS.map(([id, label]) => (
                   <button
                     key={id}
                     type="button"

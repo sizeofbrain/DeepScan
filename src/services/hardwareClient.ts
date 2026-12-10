@@ -1,4 +1,18 @@
-import { AppSettings, NetworkPoint, TelemetrySnapshot } from '../types/deepscan';
+import {
+  AppSettings,
+  BenchmarkResult,
+  DeepDiscoveryBundle,
+  NetworkDiagReport,
+  NetworkPoint,
+  PredictionRecord,
+  RepairOperationSpec,
+  RepairTransaction,
+  RootCauseHypothesis,
+  ScanReport,
+  SecurityPostureReport,
+  SystemChangeRecord,
+  TelemetrySnapshot,
+} from '../types/deepscan';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   tooltipMode: false,
@@ -9,6 +23,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   performanceLogs: true,
   theme: 'neos-noir',
   pollIntervalMs: 1800,
+  retentionDays: 7,
 };
 
 const SETTINGS_STORAGE_KEY = 'deepscan.settings.v1';
@@ -127,9 +142,7 @@ export function createSampleTelemetry(prev?: TelemetrySnapshot | null): Telemetr
     },
     storage: {
       utilizationPct: 87,
-      volumes: [
-        { mount: 'C:', type: 'NTFS', sizeGb: 1862, usedGb: 1620, usePct: 87 },
-      ],
+      volumes: [{ mount: 'C:', type: 'NTFS', sizeGb: 1862, usedGb: 1620, usePct: 87 }],
       status: 'Optimal',
     },
     gpu: {
@@ -165,6 +178,360 @@ export async function fetchTelemetry(prev?: TelemetrySnapshot | null): Promise<T
   return createSampleTelemetry(prev);
 }
 
+export async function fetchDeepDiscovery(telemetry: TelemetrySnapshot): Promise<DeepDiscoveryBundle> {
+  if (window.deepScanAPI?.getDeepDiscovery) {
+    return window.deepScanAPI.getDeepDiscovery();
+  }
+  const now = Date.now();
+  return {
+    timestamp: now,
+    source: 'sample',
+    entities: [
+      {
+        instanceId: 'ROOT\\SYSTEM_BOARD',
+        name: telemetry.staticInfo.motherboard,
+        manufacturer: 'ASUS',
+        model: telemetry.staticInfo.motherboard,
+        vendorId: null,
+        deviceId: null,
+        hardwareIds: [],
+        compatibleIds: [],
+        deviceClass: 'SystemBoard',
+        subclass: 'Motherboard',
+        revision: null,
+        driverName: null,
+        driverVersion: null,
+        firmwareVersion: telemetry.staticInfo.biosVersion,
+        status: 'OK',
+        connectionType: 'Internal',
+        parentId: null,
+        childIds: ['ACPI\\PROCESSOR_0', 'PCI\\GPU_0', 'DISK\\DRIVE_0'],
+        relatedIds: [],
+        detectionMethod: 'Sample Preview Fixture',
+        dataSource: 'Browser Sample Data',
+        timestamp: now,
+        availability: 'available',
+        confidence: 0.5,
+        limitations: 'Browser preview cannot enumerate live PnP or SMBIOS tables.',
+      },
+      {
+        instanceId: 'ACPI\\PROCESSOR_0',
+        name: telemetry.staticInfo.cpuModel,
+        manufacturer: 'AMD',
+        model: telemetry.staticInfo.cpuModel,
+        vendorId: '1022',
+        deviceId: '1480',
+        hardwareIds: ['ACPI\\AuthenticAMD_-_AMD64_Family_25'],
+        compatibleIds: [],
+        deviceClass: 'Processor',
+        subclass: `${telemetry.staticInfo.cpuCores}C/${telemetry.staticInfo.cpuThreads}T`,
+        revision: null,
+        driverName: 'amdppm.sys',
+        driverVersion: '10.0.22621.1',
+        firmwareVersion: null,
+        status: 'OK',
+        connectionType: 'AM5',
+        parentId: 'ROOT\\SYSTEM_BOARD',
+        childIds: [],
+        relatedIds: [],
+        detectionMethod: 'Sample Preview Fixture',
+        dataSource: 'Browser Sample Data',
+        timestamp: now,
+        availability: 'available',
+        confidence: 0.5,
+        limitations: null,
+      },
+      {
+        instanceId: 'PCI\\GPU_0',
+        name: telemetry.staticInfo.gpuModel,
+        manufacturer: 'NVIDIA',
+        model: telemetry.staticInfo.gpuModel,
+        vendorId: '10DE',
+        deviceId: '2704',
+        hardwareIds: ['PCI\\VEN_10DE&DEV_2704'],
+        compatibleIds: [],
+        deviceClass: 'Display',
+        subclass: 'PCIe x16',
+        revision: null,
+        driverName: 'nvlddmkm.sys',
+        driverVersion: telemetry.staticInfo.gpuDriverVersion,
+        firmwareVersion: null,
+        status: 'OK',
+        connectionType: 'PCIe',
+        parentId: 'ROOT\\SYSTEM_BOARD',
+        childIds: [],
+        relatedIds: [],
+        detectionMethod: 'Sample Preview Fixture',
+        dataSource: 'Browser Sample Data',
+        timestamp: now,
+        availability: 'available',
+        confidence: 0.5,
+        limitations: null,
+      },
+    ],
+    sensors: [
+      {
+        sensorId: 'sensor.cpu.temperature',
+        name: 'CPU Package Temperature',
+        component: 'Processor',
+        measurementType: 'temperature',
+        unit: '°C',
+        currentVal: telemetry.cpu.temperatureC,
+        minVal: telemetry.cpu.temperatureC,
+        maxVal: telemetry.cpu.temperatureC,
+        avgVal: telemetry.cpu.temperatureC,
+        sampleCount: 1,
+        samplingIntervalMs: 1800,
+        availability: 'available',
+        dataSource: 'Sample Preview Data',
+        confidence: 0.5,
+        updatedAt: now,
+      },
+      {
+        sensorId: 'sensor.gpu.0.temperature',
+        name: 'GPU Core Temperature',
+        component: 'Video Card',
+        measurementType: 'temperature',
+        unit: '°C',
+        currentVal: telemetry.gpu.temperatureC,
+        minVal: telemetry.gpu.temperatureC,
+        maxVal: telemetry.gpu.temperatureC,
+        avgVal: telemetry.gpu.temperatureC,
+        sampleCount: 1,
+        samplingIntervalMs: 1800,
+        availability: 'available',
+        dataSource: 'Sample Preview Data',
+        confidence: 0.5,
+        updatedAt: now,
+      },
+    ],
+    drivers: [
+      {
+        id: 'drv-sample-gpu',
+        deviceName: telemetry.staticInfo.gpuModel,
+        provider: 'NVIDIA',
+        version: telemetry.staticInfo.gpuDriverVersion,
+        driverDate: '2025-11-12',
+        infName: 'oem12.inf',
+        hardwareId: 'PCI\\VEN_10DE&DEV_2704',
+        deviceClass: 'Display',
+        isSigned: true,
+        status: 'OK',
+        serviceName: 'nvlddmkm',
+        errorCode: 0,
+        source: 'Sample Preview Data',
+      },
+    ],
+    events: [
+      {
+        id: 'ev-sample-1',
+        ts: now - 3600_000,
+        provider: 'Microsoft-Windows-Kernel-General',
+        eventId: 12,
+        severity: 'information',
+        component: 'Windows Kernel',
+        summary: 'Operating system started cleanly (Sample Event).',
+        interpretation: 'Normal boot sequence.',
+        rawRef: 'Sample EventLog / EventID 12',
+        diagnosticRelevance: 'Low',
+        source: 'Sample Preview Data',
+      },
+    ],
+    digital: {
+      timestamp: now,
+      source: 'sample',
+      os: {
+        distro: telemetry.staticInfo.osName,
+        release: '24H2',
+        build: '26100',
+        arch: 'x64',
+        uptimeSec: 14400,
+        hypervisor: null,
+        secureBoot: 'unavailable',
+        tpm: 'Sample Mode — Run Electron on Windows',
+      },
+      services: [
+        {
+          name: 'WinDefend',
+          displayName: 'Microsoft Defender Antivirus Service',
+          state: 'Running',
+          startMode: 'Auto',
+          executablePath: 'C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\MsMpEng.exe',
+        },
+      ],
+      processes: [
+        { pid: 1024, parentPid: 4, name: 'DeepScan.exe', cpuPct: 1.4, memMb: 112, state: 'running', path: null },
+      ],
+      startupItems: [],
+      installedApps: [],
+      runtimes: [{ name: 'Browser Preview Sandbox', version: 'Web', available: true }],
+      limitations: ['Browser preview uses labeled sample data. Run compiled Electron app on Windows for live CIM/WMI/EventLog discovery.'],
+    },
+    limitations: ['Browser preview mode: live Windows hardware/driver/event discovery requires Electron desktop runtime.'],
+  };
+}
+
+export async function runDiagnosticScanClient(depth: ScanReport['depth']): Promise<ScanReport> {
+  if (window.deepScanAPI?.runDiagnosticScan) {
+    return window.deepScanAPI.runDiagnosticScan(depth);
+  }
+  const now = Date.now();
+  return {
+    scanId: `sample-scan-${now}`,
+    depth,
+    startedAt: now,
+    completedAt: now + 120,
+    checked: ['Sample UI & Telemetry Structure'],
+    unchecked: ['Windows CIM Hardware Tree', 'Event Log', 'Driver Signatures'],
+    unavailable: ['Live OS hardware probes unavailable in browser preview'],
+    findings: [
+      {
+        findingId: 'sample-finding-1',
+        component: 'Environment',
+        severity: 'info',
+        confidence: 1,
+        title: 'Running in Browser Sample Mode',
+        evidence: ['window.deepScanAPI is not attached in pure browser preview'],
+        recommendation: 'Compile and launch the Electron Windows build for real hardware scanning.',
+      },
+    ],
+    source: 'sample',
+  };
+}
+
+export async function fetchRootCauses(): Promise<RootCauseHypothesis[]> {
+  if (window.deepScanAPI?.analyzeRootCauses) {
+    return window.deepScanAPI.analyzeRootCauses();
+  }
+  return [
+    {
+      id: 'rca-sample',
+      title: 'No Live Fault Correlation Available in Browser Preview',
+      component: 'Diagnostic Engine',
+      confidence: 0.5,
+      supportingEvidence: ['Browser preview does not expose Windows Event Log or hardware sensors'],
+      contradictingEvidence: [],
+      missingInformation: ['Live Windows Event Log', 'SMART counters', 'Driver signature table'],
+      alternativeExplanations: ['Run Electron desktop build on Windows 10/11 for deterministic correlation'],
+      nextDiagnosticTest: 'Launch DeepScan.exe on target Windows PC.',
+    },
+  ];
+}
+
+export async function fetchPredictions(): Promise<PredictionRecord[]> {
+  if (window.deepScanAPI?.getPredictions) {
+    return window.deepScanAPI.getPredictions();
+  }
+  return [
+    {
+      predictionId: 'pred-sample',
+      component: 'Baseline Engine',
+      observedTrend: 'Sample mode — historical SQLite baseline requires Electron desktop runtime',
+      periodLabel: 'Preview',
+      confidence: 0.3,
+      severity: 'info',
+      supportingEvidence: ['0 live SQLite samples in browser mode'],
+      limitations: 'DeepScan never fabricates failure countdowns without verified historical evidence.',
+      recommendedAction: 'Run Electron desktop build with Real-Time Monitoring enabled.',
+    },
+  ];
+}
+
+export async function fetchRepairCatalog(): Promise<RepairOperationSpec[]> {
+  if (window.deepScanAPI?.getRepairCatalog) {
+    return window.deepScanAPI.getRepairCatalog();
+  }
+  return [
+    {
+      id: 'dns-flush',
+      title: 'Flush DNS Resolver Cache',
+      category: 'Network',
+      issueExplained: 'Clears stale DNS records.',
+      proposedRepair: 'Runs ipconfig.exe /flushdns on Windows.',
+      commandPreview: 'ipconfig.exe /flushdns',
+      risks: 'Low risk.',
+      prerequisites: ['Windows 10/11 Electron runtime'],
+      requiresElevation: false,
+      supportedPlatforms: ['win32'],
+    },
+  ];
+}
+
+export async function executeRepairClient(operationId: string, confirmed: boolean): Promise<RepairTransaction> {
+  if (window.deepScanAPI?.executeRepair) {
+    return window.deepScanAPI.executeRepair(operationId, confirmed);
+  }
+  return {
+    txId: `tx-${Date.now()}`,
+    operationId,
+    title: operationId,
+    status: 'not_applicable',
+    output: 'Browser preview cannot execute OS repair commands.',
+    verificationResult: 'Not executed in browser mode',
+    createdAt: Date.now(),
+  };
+}
+
+export async function fetchNetworkDiagnostics(): Promise<NetworkDiagReport> {
+  if (window.deepScanAPI?.runNetworkDiagnostics) {
+    return window.deepScanAPI.runNetworkDiagnostics();
+  }
+  return {
+    timestamp: Date.now(),
+    adapters: [],
+    dnsCheck: { target: 'example.com', resolved: false, latencyMs: null, addresses: [], error: 'Browser preview' },
+    gatewayCheck: { gatewayIp: null, reachable: null, latencyMs: null, note: 'Unavailable in browser preview' },
+    diagnosis: 'Network diagnostics require Electron Node runtime.',
+  };
+}
+
+export async function fetchSecurityPosture(): Promise<SecurityPostureReport> {
+  if (window.deepScanAPI?.getSecurityPosture) {
+    return window.deepScanAPI.getSecurityPosture();
+  }
+  return {
+    timestamp: Date.now(),
+    platform: 'browser',
+    source: 'sample',
+    checks: [
+      {
+        id: 'sec-browser',
+        name: 'Windows Security & Firmware Checks',
+        status: 'unavailable',
+        detail: 'Unavailable in browser preview; run Electron build on Windows 10/11.',
+        availability: 'unavailable',
+      },
+    ],
+  };
+}
+
+export async function runBenchmarkClient(category: BenchmarkResult['category']): Promise<BenchmarkResult> {
+  if (window.deepScanAPI?.runBenchmark) {
+    return window.deepScanAPI.runBenchmark(category);
+  }
+  const start = performance.now();
+  let acc = 0;
+  for (let i = 1; i <= 5_000_000; i++) acc += (i * 17) ^ (i >>> 2);
+  const ms = performance.now() - start;
+  return {
+    benchId: `bench-${Date.now()}`,
+    category,
+    metricName: 'Browser JS Compute Check',
+    value: Math.round((5_000_000 / Math.max(1, ms)) * 1000 / 1e6),
+    unit: 'M ops/sec',
+    methodology: `5M iterations in ${ms.toFixed(1)} ms (checksum ${acc & 0xffff})`,
+    conditions: { runtime: 'Browser' },
+    createdAt: Date.now(),
+  };
+}
+
+export async function fetchSystemChanges(): Promise<SystemChangeRecord[]> {
+  if (window.deepScanAPI?.getSystemChanges) {
+    return window.deepScanAPI.getSystemChanges();
+  }
+  return [];
+}
+
 export function formatThroughput(bytesPerSec: number): string {
   if (!bytesPerSec || bytesPerSec <= 0) return '0 B/s';
   if (bytesPerSec >= 1024 * 1024) {
@@ -179,7 +546,6 @@ export function formatThroughput(bytesPerSec: number): string {
 
 export function createInitialNetworkHistory(): NetworkPoint[] {
   const now = Date.now();
-  // Smooth organic baseline shape matching reference network graph
   const shape = [
     18, 22, 16, 26, 20, 38, 62, 54, 42, 46, 74, 68, 62, 70, 56, 48, 64, 58, 62, 65, 55, 42, 34, 44, 30, 42,
   ];

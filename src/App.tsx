@@ -19,12 +19,29 @@ import { TopHeader } from './components/layout/TopHeader';
 import { HomeDashboard } from './pages/HomeDashboard';
 import { MyPcPage } from './pages/MyPcPage';
 import { OptimizePage } from './pages/OptimizePage';
+import { IntelligencePages } from './pages/IntelligencePages';
 import {
   HealthCenterPage,
   PerformanceAnalyzerPage,
   SettingsPage,
   SupportPage,
 } from './pages/DiagnosticPages';
+
+const INTELLIGENCE_ROUTES = new Set<NavPageId>([
+  'hardware-explorer',
+  'sensors',
+  'driver-intelligence',
+  'kernel-system',
+  'digital-components',
+  'network-analyzer',
+  'root-cause',
+  'failure-prediction',
+  'repair-center',
+  'benchmark-lab',
+  'system-changes',
+  'security-center',
+  'reports',
+]);
 
 export const App: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -143,6 +160,10 @@ export const App: React.FC = () => {
 
     if (activePage === 'optimize' || activePage.startsWith('optimize-')) {
       return <OptimizePage activePage={activePage} onNavigate={setActivePage} />;
+    }
+
+    if (INTELLIGENCE_ROUTES.has(activePage)) {
+      return <IntelligencePages activePage={activePage} telemetry={telemetry} />;
     }
 
     if (activePage === 'performance-analyzer') {
