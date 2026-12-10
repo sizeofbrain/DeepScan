@@ -83,43 +83,59 @@ export const App: React.FC = () => {
     document.documentElement.setAttribute('data-theme', settings.theme);
   }, [settings.theme]);
 
+  // Non-overlapping recursive setTimeout loop so slow Windows WMI calls never pile up
   useEffect(() => {
     if (!settings.realTimeMonitoring) return;
 
-    const interval = setInterval(async () => {
-      const next = await fetchTelemetry(telemetryRef.current);
-      setTelemetry(next);
+    let cancelled = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
 
-      setNetworkHistory((prev) => [
-        ...prev.slice(-25),
-        {
-          ts: next.timestamp,
-          rxKbps: Math.max(12, Math.round(next.network.rxBytesPerSec / 1024)),
-          txKbps: Math.max(18, Math.round(next.network.txBytesPerSec / 1024)),
-        },
-      ]);
+    const tick = async () => {
+      try {
+        const next = await fetchTelemetry(telemetryRef.current);
+        if (cancelled) return;
+        setTelemetry(next);
 
-      if (next.cpu.utilizationPct !== null) {
-        setCpuHistory((prev) => [...prev.slice(-24), next.cpu.utilizationPct as number]);
-      }
-
-      if (settings.performanceLogs) {
-        setLogs((prev) => [
+        setNetworkHistory((prev) => [
+          ...prev.slice(-25),
           {
-            id: `${next.timestamp}`,
-            timestamp: next.timestamp,
-            cpuPct: next.cpu.utilizationPct,
-            ramPct: next.ram.utilizationPct,
-            gpuPct: next.gpu.utilizationAvailable ? next.gpu.utilizationPct : null,
-            rxKbps: Math.round(next.network.rxBytesPerSec / 1024),
-            note: next.source === 'live' ? 'Live' : 'Sample',
+            ts: next.timestamp,
+            rxKbps: Math.max(12, Math.round(next.network.rxBytesPerSec / 1024)),
+            txKbps: Math.max(18, Math.round(next.network.txBytesPerSec / 1024)),
           },
-          ...prev.slice(0, 49),
         ]);
-      }
-    }, settings.pollIntervalMs);
 
-    return () => clearInterval(interval);
+        if (next.cpu.utilizationPct !== null) {
+          setCpuHistory((prev) => [...prev.slice(-24), next.cpu.utilizationPct as number]);
+        }
+
+        if (settings.performanceLogs) {
+          setLogs((prev) => [
+            {
+              id: `${next.timestamp}`,
+              timestamp: next.timestamp,
+              cpuPct: next.cpu.utilizationPct,
+              ramPct: next.ram.utilizationPct,
+              gpuPct: next.gpu.utilizationAvailable ? next.gpu.utilizationPct : null,
+              rxKbps: Math.round(next.network.rxBytesPerSec / 1024),
+              note: next.source === 'live' ? 'Live' : 'Sample',
+            },
+            ...prev.slice(0, 49),
+          ]);
+        }
+      } finally {
+        if (!cancelled) {
+          timerId = setTimeout(tick, Math.max(1500, settings.pollIntervalMs));
+        }
+      }
+    };
+
+    timerId = setTimeout(tick, Math.max(1500, settings.pollIntervalMs));
+
+    return () => {
+      cancelled = true;
+      if (timerId) clearTimeout(timerId);
+    };
   }, [settings.realTimeMonitoring, settings.performanceLogs, settings.pollIntervalMs]);
 
   const updateSetting = useCallback(

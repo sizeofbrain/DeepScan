@@ -74,25 +74,34 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
-  const dbPath = path.join(app.getPath('userData'), 'deepscan.sqlite');
-  db = new DeepScanDatabase(dbPath);
-  await db.init();
+  try {
+    const dbPath = path.join(app.getPath('userData'), 'deepscan.sqlite');
+    db = new DeepScanDatabase(dbPath);
+    await db.init();
+  } catch (err) {
+    console.error('SQLite initialization failed, continuing without local DB:', err);
+    db = null;
+  }
 
   ipcMain.handle('deepscan:get-telemetry', async () => {
     const snap = await getLiveTelemetry();
     if (db) {
-      db.recordTelemetrySample({
-        ts: snap.timestamp,
-        cpuPct: snap.cpu.utilizationPct,
-        cpuTempC: snap.cpu.temperatureC,
-        ramPct: snap.ram.utilizationPct,
-        gpuPct: snap.gpu.utilizationAvailable ? snap.gpu.utilizationPct : null,
-        gpuTempC: snap.gpu.temperatureAvailable ? snap.gpu.temperatureC : null,
-        storagePct: snap.storage.utilizationPct,
-        netRxKbps: Math.round(snap.network.rxBytesPerSec / 1024),
-        netTxKbps: Math.round(snap.network.txBytesPerSec / 1024),
-        source: snap.source,
-      });
+      try {
+        db.recordTelemetrySample({
+          ts: snap.timestamp,
+          cpuPct: snap.cpu.utilizationPct,
+          cpuTempC: snap.cpu.temperatureC,
+          ramPct: snap.ram.utilizationPct,
+          gpuPct: snap.gpu.utilizationAvailable ? snap.gpu.utilizationPct : null,
+          gpuTempC: snap.gpu.temperatureAvailable ? snap.gpu.temperatureC : null,
+          storagePct: snap.storage.utilizationPct,
+          netRxKbps: Math.round(snap.network.rxBytesPerSec / 1024),
+          netTxKbps: Math.round(snap.network.txBytesPerSec / 1024),
+          source: snap.source,
+        });
+      } catch {
+        // non-fatal
+      }
     }
     return snap;
   });

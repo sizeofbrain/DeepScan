@@ -21,8 +21,16 @@ async function runPowerShellJson(script, timeoutMs = 4500) {
   }
 }
 
-async function getWindowsSupplement() {
+let cachedWinSupp = null;
+let lastWinSuppFetch = 0;
+
+async function getWindowsSupplementCached() {
   if (process.platform !== 'win32') return null;
+  const now = Date.now();
+  // Cache heavy Win32_PnPSignedDriver and Get-WinEvent queries for 5 minutes so they never freeze telemetry polling
+  if (cachedWinSupp && now - lastWinSuppFetch < 300000) {
+    return cachedWinSupp;
+  }
   const script = `
     $result = @{}
     try {
@@ -30,16 +38,21 @@ async function getWindowsSupplement() {
       if ($temps) { $result.thermalZones = $temps }
     } catch {}
     try {
-      $crashes = Get-WinEvent -FilterHashtable @{LogName='System'; Level=1,2; StartTime=(Get-Date).AddDays(-7)} -MaxEvents 10 -ErrorAction SilentlyContinue | Select-Object TimeCreated, Id, ProviderName, Message
+      $crashes = Get-WinEvent -FilterHashtable @{LogName='System'; Level=1,2; StartTime=(Get-Date).AddDays(-7)} -MaxEvents 10 -ErrorAction SilentlyContinue | Select-Object TimeCreated, Id, ProviderName
       $result.recentErrors = @($crashes)
     } catch { $result.recentErrors = @() }
     try {
-      $unsigned = Get-CimInstance Win32_PnPSignedDriver -ErrorAction SilentlyContinue | Where-Object { $_.DeviceName -and -not $_.IsSigned } | Select-Object -First 10 DeviceName, DriverVersion, DriverDate
+      $unsigned = Get-CimInstance Win32_PnPSignedDriver -ErrorAction SilentlyContinue | Where-Object { $_.DeviceName -and -not $_.IsSigned } | Select-Object -First 10 DeviceName, DriverVersion
       $result.unsignedDrivers = @($unsigned)
     } catch { $result.unsignedDrivers = @() }
-    $result | ConvertTo-Json -Depth 4 -Compress
+    $result | ConvertTo-Json -Depth 3 -Compress
   `;
-  return runPowerShellJson(script, 5000);
+  const data = await runPowerShellJson(script, 6000);
+  if (data) {
+    cachedWinSupp = data;
+    lastWinSuppFetch = now;
+  }
+  return cachedWinSupp;
 }
 
 let cachedStaticInfo = null;
@@ -47,7 +60,7 @@ let lastStaticFetch = 0;
 
 async function getStaticHardwareInfo() {
   const now = Date.now();
-  if (cachedStaticInfo && now - lastStaticFetch < 60000) {
+  if (cachedStaticInfo && now - lastStaticFetch < 120000) {
     return cachedStaticInfo;
   }
 
@@ -139,125 +152,134 @@ function formatCapacityShort(bytes) {
   return `${Math.round(gb)}GB`;
 }
 
+let telemetryInFlight = null;
+
 async function getLiveTelemetry() {
-  const staticInfo = await getStaticHardwareInfo();
+  if (telemetryInFlight) return telemetryInFlight;
+  telemetryInFlight = (async () => {
+    try {
+      const staticInfo = await getStaticHardwareInfo();
 
-  const [load, cpuTemp, mem, fsSize, graphics, netStats, cpuSpeed, winSupp] = await Promise.all([
-    si.currentLoad().catch(() => null),
-    si.cpuTemperature().catch(() => null),
-    si.mem().catch(() => null),
-    si.fsSize().catch(() => []),
-    si.graphics().catch(() => ({ controllers: [] })),
-    si.networkStats().catch(() => []),
-    si.cpuCurrentSpeed().catch(() => null),
-    getWindowsSupplement(),
-  ]);
+      const [load, cpuTemp, mem, fsSize, graphics, netStats, cpuSpeed, winSupp] = await Promise.all([
+        si.currentLoad().catch(() => null),
+        si.cpuTemperature().catch(() => null),
+        si.mem().catch(() => null),
+        si.fsSize().catch(() => []),
+        si.graphics().catch(() => ({ controllers: [] })),
+        si.networkStats().catch(() => []),
+        si.cpuCurrentSpeed().catch(() => null),
+        getWindowsSupplementCached(),
+      ]);
 
-  // CPU Temperature (strictly real or null)
-  let resolvedCpuTemp =
-    cpuTemp && typeof cpuTemp.main === 'number' && cpuTemp.main > 0 && cpuTemp.main < 130
-      ? Math.round(cpuTemp.main)
-      : null;
+      let resolvedCpuTemp =
+        cpuTemp && typeof cpuTemp.main === 'number' && cpuTemp.main > 0 && cpuTemp.main < 130
+          ? Math.round(cpuTemp.main)
+          : null;
 
-  if (resolvedCpuTemp === null && winSupp?.thermalZones?.length) {
-    const rawKelvinTenths = winSupp.thermalZones[0]?.CurrentTemperature;
-    if (typeof rawKelvinTenths === 'number' && rawKelvinTenths > 2000) {
-      const c = Math.round(rawKelvinTenths / 10 - 273.15);
-      if (c > 0 && c < 130) resolvedCpuTemp = c;
+      if (resolvedCpuTemp === null && winSupp?.thermalZones?.length) {
+        const rawKelvinTenths = winSupp.thermalZones[0]?.CurrentTemperature;
+        if (typeof rawKelvinTenths === 'number' && rawKelvinTenths > 2000) {
+          const c = Math.round(rawKelvinTenths / 10 - 273.15);
+          if (c > 0 && c < 130) resolvedCpuTemp = c;
+        }
+      }
+
+      const cpuUsagePct =
+        load && typeof load.currentLoad === 'number' ? Math.min(100, Math.max(0, Math.round(load.currentLoad))) : null;
+
+      const totalMem = mem?.total || os.totalmem();
+      const usedMem = mem?.active || totalMem - (mem?.available || os.freemem());
+      const ramUsagePct = totalMem > 0 ? Math.min(100, Math.max(0, Math.round((usedMem / totalMem) * 100))) : null;
+
+      const primaryFs = Array.isArray(fsSize) && fsSize.length > 0 ? fsSize[0] : null;
+      const storageUsagePct =
+        primaryFs && typeof primaryFs.use === 'number'
+          ? Math.min(100, Math.max(0, Math.round(primaryFs.use)))
+          : null;
+
+      const primaryGpu =
+        graphics && Array.isArray(graphics.controllers) && graphics.controllers.length > 0
+          ? graphics.controllers[0]
+          : null;
+      const gpuTempC =
+        primaryGpu && typeof primaryGpu.temperatureGpu === 'number' && primaryGpu.temperatureGpu > 0
+          ? Math.round(primaryGpu.temperatureGpu)
+          : null;
+      const gpuUsagePct =
+        primaryGpu && typeof primaryGpu.utilizationGpu === 'number'
+          ? Math.min(100, Math.max(0, Math.round(primaryGpu.utilizationGpu)))
+          : null;
+
+      const activeNetStat = Array.isArray(netStats)
+        ? netStats.find((n) => n.operstate === 'up') || netStats[0]
+        : null;
+      const rxBytesSec = activeNetStat && typeof activeNetStat.rx_sec === 'number' && activeNetStat.rx_sec >= 0
+        ? activeNetStat.rx_sec
+        : 0;
+      const txBytesSec = activeNetStat && typeof activeNetStat.tx_sec === 'number' && activeNetStat.tx_sec >= 0
+        ? activeNetStat.tx_sec
+        : 0;
+
+      return {
+        timestamp: Date.now(),
+        source: 'live',
+        staticInfo,
+        cpu: {
+          utilizationPct: cpuUsagePct,
+          temperatureC: resolvedCpuTemp,
+          temperatureAvailable: resolvedCpuTemp !== null,
+          currentSpeedGhz: cpuSpeed?.avg || staticInfo.cpuBaseSpeedGhz || null,
+          status: resolvedCpuTemp !== null && resolvedCpuTemp > 85 ? 'Warning' : 'Optimal',
+        },
+        ram: {
+          utilizationPct: ramUsagePct,
+          usedGb: Number((usedMem / (1024 ** 3)).toFixed(1)),
+          totalGb: Number((totalRamBytesOr(totalMem) / (1024 ** 3)).toFixed(1)),
+          availableGb: Number(((totalMem - usedMem) / (1024 ** 3)).toFixed(1)),
+          status: ramUsagePct !== null && ramUsagePct > 90 ? 'High' : 'Optimal',
+        },
+        storage: {
+          utilizationPct: storageUsagePct,
+          volumes: Array.isArray(fsSize)
+            ? fsSize.slice(0, 6).map((v) => ({
+                mount: v.mount || v.fs,
+                type: v.type || 'FS',
+                sizeGb: Math.round((v.size || 0) / (1024 ** 3)),
+                usedGb: Math.round((v.used || 0) / (1024 ** 3)),
+                usePct: typeof v.use === 'number' ? Math.round(v.use) : 0,
+              }))
+            : [],
+          status: storageUsagePct !== null && storageUsagePct > 90 ? 'Low Space' : 'Optimal',
+        },
+        gpu: {
+          utilizationPct: gpuUsagePct,
+          utilizationAvailable: gpuUsagePct !== null,
+          temperatureC: gpuTempC,
+          temperatureAvailable: gpuTempC !== null,
+          status: gpuTempC !== null && gpuTempC > 85 ? 'Warning' : primaryGpu ? 'Optimal' : 'Unavailable',
+        },
+        network: {
+          connected: Boolean(activeNetStat && activeNetStat.operstate === 'up'),
+          interfaceName: activeNetStat?.iface || staticInfo.primaryNetName,
+          rxBytesPerSec: rxBytesSec,
+          txBytesPerSec: txBytesSec,
+          status: activeNetStat && activeNetStat.operstate === 'up' ? 'Connected' : 'Disconnected',
+        },
+        diagnostics: {
+          recentCrashesCount: winSupp?.recentErrors ? winSupp.recentErrors.length : 0,
+          unsignedDriversCount: winSupp?.unsignedDrivers ? winSupp.unsignedDrivers.length : 0,
+          driverUpdateNeeded: Boolean(winSupp?.unsignedDrivers?.length > 0),
+        },
+      };
+    } finally {
+      telemetryInFlight = null;
     }
-  }
+  })();
+  return telemetryInFlight;
+}
 
-  const cpuUsagePct =
-    load && typeof load.currentLoad === 'number' ? Math.min(100, Math.max(0, Math.round(load.currentLoad))) : null;
-
-  // RAM
-  const totalMem = mem?.total || os.totalmem();
-  const usedMem = mem?.active || totalMem - (mem?.available || os.freemem());
-  const ramUsagePct = totalMem > 0 ? Math.min(100, Math.max(0, Math.round((usedMem / totalMem) * 100))) : null;
-
-  // Storage
-  const primaryFs = Array.isArray(fsSize) && fsSize.length > 0 ? fsSize[0] : null;
-  const storageUsagePct =
-    primaryFs && typeof primaryFs.use === 'number'
-      ? Math.min(100, Math.max(0, Math.round(primaryFs.use)))
-      : null;
-
-  // GPU
-  const primaryGpu =
-    graphics && Array.isArray(graphics.controllers) && graphics.controllers.length > 0
-      ? graphics.controllers[0]
-      : null;
-  const gpuTempC =
-    primaryGpu && typeof primaryGpu.temperatureGpu === 'number' && primaryGpu.temperatureGpu > 0
-      ? Math.round(primaryGpu.temperatureGpu)
-      : null;
-  const gpuUsagePct =
-    primaryGpu && typeof primaryGpu.utilizationGpu === 'number'
-      ? Math.min(100, Math.max(0, Math.round(primaryGpu.utilizationGpu)))
-      : null;
-
-  // Network
-  const activeNetStat = Array.isArray(netStats)
-    ? netStats.find((n) => n.operstate === 'up') || netStats[0]
-    : null;
-  const rxBytesSec = activeNetStat && typeof activeNetStat.rx_sec === 'number' && activeNetStat.rx_sec >= 0
-    ? activeNetStat.rx_sec
-    : 0;
-  const txBytesSec = activeNetStat && typeof activeNetStat.tx_sec === 'number' && activeNetStat.tx_sec >= 0
-    ? activeNetStat.tx_sec
-    : 0;
-
-  return {
-    timestamp: Date.now(),
-    source: 'live',
-    staticInfo,
-    cpu: {
-      utilizationPct: cpuUsagePct,
-      temperatureC: resolvedCpuTemp,
-      temperatureAvailable: resolvedCpuTemp !== null,
-      currentSpeedGhz: cpuSpeed?.avg || staticInfo.cpuBaseSpeedGhz || null,
-      status: resolvedCpuTemp !== null && resolvedCpuTemp > 85 ? 'Warning' : 'Optimal',
-    },
-    ram: {
-      utilizationPct: ramUsagePct,
-      usedGb: Number((usedMem / (1024 ** 3)).toFixed(1)),
-      totalGb: Number((totalMem / (1024 ** 3)).toFixed(1)),
-      availableGb: Number(((totalMem - usedMem) / (1024 ** 3)).toFixed(1)),
-      status: ramUsagePct !== null && ramUsagePct > 90 ? 'High' : 'Optimal',
-    },
-    storage: {
-      utilizationPct: storageUsagePct,
-      volumes: Array.isArray(fsSize)
-        ? fsSize.slice(0, 6).map((v) => ({
-            mount: v.mount || v.fs,
-            type: v.type || 'FS',
-            sizeGb: Math.round((v.size || 0) / (1024 ** 3)),
-            usedGb: Math.round((v.used || 0) / (1024 ** 3)),
-            usePct: typeof v.use === 'number' ? Math.round(v.use) : 0,
-          }))
-        : [],
-      status: storageUsagePct !== null && storageUsagePct > 90 ? 'Low Space' : 'Optimal',
-    },
-    gpu: {
-      utilizationPct: gpuUsagePct,
-      utilizationAvailable: gpuUsagePct !== null,
-      temperatureC: gpuTempC,
-      temperatureAvailable: gpuTempC !== null,
-      status: gpuTempC !== null && gpuTempC > 85 ? 'Warning' : primaryGpu ? 'Optimal' : 'Unavailable',
-    },
-    network: {
-      connected: Boolean(activeNetStat && activeNetStat.operstate === 'up'),
-      interfaceName: activeNetStat?.iface || staticInfo.primaryNetName,
-      rxBytesPerSec: rxBytesSec,
-      txBytesPerSec: txBytesSec,
-      status: activeNetStat && activeNetStat.operstate === 'up' ? 'Connected' : 'Disconnected',
-    },
-    diagnostics: {
-      recentCrashesCount: winSupp?.recentErrors ? winSupp.recentErrors.length : 0,
-      unsignedDriversCount: winSupp?.unsignedDrivers ? winSupp.unsignedDrivers.length : 0,
-      driverUpdateNeeded: Boolean(winSupp?.unsignedDrivers?.length > 0),
-    },
-  };
+function totalRamBytesOr(val) {
+  return val && val > 0 ? val : os.totalmem();
 }
 
 async function runSafeOptimization(action) {
