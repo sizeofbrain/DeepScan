@@ -87,9 +87,9 @@ export const IntelligencePages: React.FC<IntelligencePageProps> = ({ activePage,
     const entities = (discovery?.entities || []).filter(
       (e) =>
         !query ||
-        e.name.toLowerCase().includes(query) ||
-        e.deviceClass.toLowerCase().includes(query) ||
-        (e.manufacturer || '').toLowerCase().includes(query)
+        String(e.name || '').toLowerCase().includes(query) ||
+        String(e.deviceClass || '').toLowerCase().includes(query) ||
+        String(e.manufacturer || '').toLowerCase().includes(query)
     );
     return (
       <div className="subpage-container">
@@ -171,7 +171,7 @@ export const IntelligencePages: React.FC<IntelligencePageProps> = ({ activePage,
 
   if (activePage === 'driver-intelligence') {
     const drivers = (discovery?.drivers || []).filter(
-      (d) => !query || d.deviceName.toLowerCase().includes(query) || (d.provider || '').toLowerCase().includes(query)
+      (d) => !query || String(d.deviceName || '').toLowerCase().includes(query) || String(d.provider || '').toLowerCase().includes(query)
     );
     return (
       <div className="subpage-container">

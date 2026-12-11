@@ -5,6 +5,13 @@ const si = require('systeminformation');
 
 const execFileAsync = promisify(execFile);
 
+function withTimeout(promise, ms, fallback) {
+  return Promise.race([
+    promise.catch(() => fallback),
+    new Promise((resolve) => setTimeout(() => resolve(fallback), ms)),
+  ]);
+}
+
 async function runPowerShellJson(script, timeoutMs = 4500) {
   if (process.platform !== 'win32') return null;
   try {
@@ -21,13 +28,60 @@ async function runPowerShellJson(script, timeoutMs = 4500) {
   }
 }
 
+async function queryNvidiaSmi() {
+  if (process.platform !== 'win32') return null;
+  try {
+    const { stdout } = await execFileAsync(
+      'nvidia-smi',
+      ['--query-gpu=name,temperature.gpu,utilization.gpu,memory.used,memory.total,driver_version', '--format=csv,noheader,nounits'],
+      { timeout: 1500, windowsHide: true }
+    );
+    const line = (stdout || '').trim().split('\n')[0];
+    if (!line) return null;
+    const parts = line.split(',').map((s) => s.trim());
+    if (parts.length < 6) return null;
+    const temp = Number(parts[1]);
+    const util = Number(parts[2]);
+    return {
+      name: parts[0],
+      temperatureC: Number.isFinite(temp) && temp > 0 ? Math.round(temp) : null,
+      utilizationPct: Number.isFinite(util) && util >= 0 ? Math.round(util) : null,
+      vramUsedMb: Number(parts[3]) || null,
+      vramTotalMb: Number(parts[4]) || null,
+      driverVersion: parts[5] || null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+let prevCpuTimes = null;
+function getOsCpuUsageFallback() {
+  const cpus = os.cpus();
+  if (!cpus || cpus.length === 0) return null;
+  let idle = 0;
+  let total = 0;
+  for (const cpu of cpus) {
+    for (const t of Object.values(cpu.times)) total += t;
+    idle += cpu.times.idle;
+  }
+  if (!prevCpuTimes) {
+    prevCpuTimes = { idle, total };
+    return 0;
+  }
+  const idleDiff = idle - prevCpuTimes.idle;
+  const totalDiff = total - prevCpuTimes.total;
+  prevCpuTimes = { idle, total };
+  if (totalDiff <= 0) return 0;
+  return Math.min(100, Math.max(0, Math.round((1 - idleDiff / totalDiff) * 100)));
+}
+
 let cachedWinSupp = null;
 let lastWinSuppFetch = 0;
 
 async function getWindowsSupplementCached() {
   if (process.platform !== 'win32') return null;
   const now = Date.now();
-  // Cache heavy Win32_PnPSignedDriver and Get-WinEvent queries for 5 minutes so they never freeze telemetry polling
   if (cachedWinSupp && now - lastWinSuppFetch < 300000) {
     return cachedWinSupp;
   }
@@ -47,7 +101,7 @@ async function getWindowsSupplementCached() {
     } catch { $result.unsignedDrivers = @() }
     $result | ConvertTo-Json -Depth 3 -Compress
   `;
-  const data = await runPowerShellJson(script, 6000);
+  const data = await runPowerShellJson(script, 5000);
   if (data) {
     cachedWinSupp = data;
     lastWinSuppFetch = now;
@@ -64,17 +118,18 @@ async function getStaticHardwareInfo() {
     return cachedStaticInfo;
   }
 
-  const [cpu, memLayout, diskLayout, graphics, baseboard, bios, osInfo, netIfaces, battery] =
+  const [cpu, memLayout, diskLayout, graphics, baseboard, bios, osInfo, netIfaces, battery, nv] =
     await Promise.all([
-      si.cpu().catch(() => null),
-      si.memLayout().catch(() => []),
-      si.diskLayout().catch(() => []),
-      si.graphics().catch(() => ({ controllers: [] })),
-      si.baseboard().catch(() => null),
-      si.bios().catch(() => null),
-      si.osInfo().catch(() => null),
-      si.networkInterfaces().catch(() => []),
-      si.battery().catch(() => null),
+      withTimeout(si.cpu(), 3000, null),
+      withTimeout(si.memLayout(), 3000, []),
+      withTimeout(si.diskLayout(), 3000, []),
+      withTimeout(si.graphics(), 3000, { controllers: [] }),
+      withTimeout(si.baseboard(), 3000, null),
+      withTimeout(si.bios(), 3000, null),
+      withTimeout(si.osInfo(), 3000, null),
+      withTimeout(si.networkInterfaces(), 3000, []),
+      withTimeout(si.battery(), 2500, null),
+      queryNvidiaSmi(),
     ]);
 
   const primaryRam = Array.isArray(memLayout) && memLayout.length > 0 ? memLayout[0] : null;
@@ -94,16 +149,19 @@ async function getStaticHardwareInfo() {
     ? netIfaces.find((n) => !n.internal && n.operstate === 'up') || netIfaces.find((n) => !n.internal)
     : null;
 
+  const osCpus = os.cpus();
+  const cpuModelFallback = osCpus[0]?.model ? osCpus[0].model.trim() : 'Unknown Processor';
+
   cachedStaticInfo = {
     hostname: os.hostname(),
-    username: os.userInfo().username || 'User',
+    username: (() => { try { return os.userInfo().username || 'User'; } catch { return 'User'; } })(),
     platform: process.platform,
     osName: osInfo ? `${osInfo.distro} ${osInfo.release}`.trim() : os.type(),
     osArch: os.arch(),
-    cpuModel: cpu ? `${cpu.manufacturer} ${cpu.brand}`.trim() : os.cpus()[0]?.model || 'Unknown Processor',
-    cpuCores: cpu?.physicalCores || os.cpus().length,
-    cpuThreads: cpu?.cores || os.cpus().length,
-    cpuBaseSpeedGhz: cpu?.speed || null,
+    cpuModel: cpu && cpu.brand ? `${cpu.manufacturer || ''} ${cpu.brand}`.trim() : cpuModelFallback,
+    cpuCores: cpu?.physicalCores || osCpus.length,
+    cpuThreads: cpu?.cores || osCpus.length,
+    cpuBaseSpeedGhz: cpu?.speed || (osCpus[0]?.speed ? Number((osCpus[0].speed / 1000).toFixed(2)) : null),
     ramLabel,
     ramModules: Array.isArray(memLayout)
       ? memLayout.map((m) => ({
@@ -126,9 +184,9 @@ async function getStaticHardwareInfo() {
     primaryDiskLabel: primaryDisk
       ? `${primaryDisk.size ? formatCapacityShort(primaryDisk.size) + ' ' : ''}${primaryDisk.name || primaryDisk.type || 'Drive'}`.trim()
       : 'Local Storage',
-    gpuModel: primaryGpu ? `${primaryGpu.vendor || ''} ${primaryGpu.model || ''}`.trim() : 'No dedicated GPU detected',
-    gpuVramMb: primaryGpu?.vram || null,
-    gpuDriverVersion: primaryGpu?.driverVersion || null,
+    gpuModel: nv?.name || (primaryGpu ? `${primaryGpu.vendor || ''} ${primaryGpu.model || ''}`.trim() : 'Integrated / Unknown GPU'),
+    gpuVramMb: nv?.vramTotalMb || primaryGpu?.vram || null,
+    gpuDriverVersion: nv?.driverVersion || primaryGpu?.driverVersion || null,
     motherboard: baseboard
       ? `${baseboard.manufacturer || ''} ${baseboard.model || ''}`.trim() || 'Unavailable'
       : 'Unavailable',
@@ -160,15 +218,16 @@ async function getLiveTelemetry() {
     try {
       const staticInfo = await getStaticHardwareInfo();
 
-      const [load, cpuTemp, mem, fsSize, graphics, netStats, cpuSpeed, winSupp] = await Promise.all([
-        si.currentLoad().catch(() => null),
-        si.cpuTemperature().catch(() => null),
-        si.mem().catch(() => null),
-        si.fsSize().catch(() => []),
-        si.graphics().catch(() => ({ controllers: [] })),
-        si.networkStats().catch(() => []),
-        si.cpuCurrentSpeed().catch(() => null),
+      const [load, cpuTemp, mem, fsSize, graphics, netStats, cpuSpeed, winSupp, nv] = await Promise.all([
+        withTimeout(si.currentLoad(), 2000, null),
+        withTimeout(si.cpuTemperature(), 2000, null),
+        withTimeout(si.mem(), 2000, null),
+        withTimeout(si.fsSize(), 2500, []),
+        withTimeout(si.graphics(), 2500, { controllers: [] }),
+        withTimeout(si.networkStats(), 2000, []),
+        withTimeout(si.cpuCurrentSpeed(), 1500, null),
         getWindowsSupplementCached(),
+        queryNvidiaSmi(),
       ]);
 
       let resolvedCpuTemp =
@@ -185,7 +244,9 @@ async function getLiveTelemetry() {
       }
 
       const cpuUsagePct =
-        load && typeof load.currentLoad === 'number' ? Math.min(100, Math.max(0, Math.round(load.currentLoad))) : null;
+        load && typeof load.currentLoad === 'number'
+          ? Math.min(100, Math.max(0, Math.round(load.currentLoad)))
+          : getOsCpuUsageFallback();
 
       const totalMem = mem?.total || os.totalmem();
       const usedMem = mem?.active || totalMem - (mem?.available || os.freemem());
@@ -202,13 +263,15 @@ async function getLiveTelemetry() {
           ? graphics.controllers[0]
           : null;
       const gpuTempC =
-        primaryGpu && typeof primaryGpu.temperatureGpu === 'number' && primaryGpu.temperatureGpu > 0
+        nv?.temperatureC ??
+        (primaryGpu && typeof primaryGpu.temperatureGpu === 'number' && primaryGpu.temperatureGpu > 0
           ? Math.round(primaryGpu.temperatureGpu)
-          : null;
+          : null);
       const gpuUsagePct =
-        primaryGpu && typeof primaryGpu.utilizationGpu === 'number'
+        nv?.utilizationPct ??
+        (primaryGpu && typeof primaryGpu.utilizationGpu === 'number'
           ? Math.min(100, Math.max(0, Math.round(primaryGpu.utilizationGpu)))
-          : null;
+          : null);
 
       const activeNetStat = Array.isArray(netStats)
         ? netStats.find((n) => n.operstate === 'up') || netStats[0]
@@ -234,7 +297,7 @@ async function getLiveTelemetry() {
         ram: {
           utilizationPct: ramUsagePct,
           usedGb: Number((usedMem / (1024 ** 3)).toFixed(1)),
-          totalGb: Number((totalRamBytesOr(totalMem) / (1024 ** 3)).toFixed(1)),
+          totalGb: Number(((totalMem || os.totalmem()) / (1024 ** 3)).toFixed(1)),
           availableGb: Number(((totalMem - usedMem) / (1024 ** 3)).toFixed(1)),
           status: ramUsagePct !== null && ramUsagePct > 90 ? 'High' : 'Optimal',
         },
@@ -256,7 +319,7 @@ async function getLiveTelemetry() {
           utilizationAvailable: gpuUsagePct !== null,
           temperatureC: gpuTempC,
           temperatureAvailable: gpuTempC !== null,
-          status: gpuTempC !== null && gpuTempC > 85 ? 'Warning' : primaryGpu ? 'Optimal' : 'Unavailable',
+          status: gpuTempC !== null && gpuTempC > 85 ? 'Warning' : (nv || primaryGpu) ? 'Optimal' : 'Unavailable',
         },
         network: {
           connected: Boolean(activeNetStat && activeNetStat.operstate === 'up'),
@@ -276,10 +339,6 @@ async function getLiveTelemetry() {
     }
   })();
   return telemetryInFlight;
-}
-
-function totalRamBytesOr(val) {
-  return val && val > 0 ? val : os.totalmem();
 }
 
 async function runSafeOptimization(action) {

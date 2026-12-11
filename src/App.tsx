@@ -7,6 +7,7 @@ import {
   TelemetrySnapshot,
 } from './types/deepscan';
 import {
+  createDetectingTelemetry,
   createInitialNetworkHistory,
   createSampleTelemetry,
   DEFAULT_SETTINGS,
@@ -16,6 +17,7 @@ import {
 } from './services/hardwareClient';
 import { Sidebar } from './components/layout/Sidebar';
 import { TopHeader } from './components/layout/TopHeader';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { HomeDashboard } from './pages/HomeDashboard';
 import { MyPcPage } from './pages/MyPcPage';
 import { OptimizePage } from './pages/OptimizePage';
@@ -46,7 +48,9 @@ const INTELLIGENCE_ROUTES = new Set<NavPageId>([
 export const App: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [activePage, setActivePage] = useState<NavPageId>('home');
-  const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(() => createSampleTelemetry(null));
+  const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(() =>
+    window.deepScanAPI?.isElectron ? createDetectingTelemetry() : createSampleTelemetry(null)
+  );
   const [networkHistory, setNetworkHistory] = useState<NetworkPoint[]>(() =>
     createInitialNetworkHistory()
   );
@@ -83,7 +87,6 @@ export const App: React.FC = () => {
     document.documentElement.setAttribute('data-theme', settings.theme);
   }, [settings.theme]);
 
-  // Non-overlapping recursive setTimeout loop so slow Windows WMI calls never pile up
   useEffect(() => {
     if (!settings.realTimeMonitoring) return;
 
@@ -220,7 +223,9 @@ export const App: React.FC = () => {
           onToggleTooltipMode={(v) => updateSetting('tooltipMode', v)}
           onNavigate={setActivePage}
         />
-        {renderPage()}
+        <ErrorBoundary onReset={() => setActivePage('home')}>
+          {renderPage()}
+        </ErrorBoundary>
       </main>
     </div>
   );

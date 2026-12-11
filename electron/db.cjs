@@ -188,7 +188,10 @@ class DeepScanDatabase {
   }
 
   async init() {
-    this.SQL = await initSqlJs();
+    const sqlWasmDir = path.dirname(require.resolve('sql.js'));
+    this.SQL = await initSqlJs({
+      locateFile: (file) => path.join(sqlWasmDir, file),
+    });
     if (this.dbPath && fs.existsSync(this.dbPath)) {
       const buf = fs.readFileSync(this.dbPath);
       this.db = new this.SQL.Database(buf);

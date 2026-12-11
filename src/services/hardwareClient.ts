@@ -22,7 +22,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   realTimeMonitoring: true,
   performanceLogs: true,
   theme: 'neos-noir',
-  pollIntervalMs: 1800,
+  pollIntervalMs: 2200,
   retentionDays: 7,
 };
 
@@ -65,6 +65,78 @@ export async function persistSettings(settings: AppSettings): Promise<void> {
   } catch {
     // ignore
   }
+}
+
+export function createDetectingTelemetry(errorMessage?: string): TelemetrySnapshot {
+  const statusLabel = errorMessage ? `Unavailable (${errorMessage})` : 'Detecting...';
+  return {
+    timestamp: Date.now(),
+    source: 'live',
+    staticInfo: {
+      hostname: 'PC Name',
+      username: 'User',
+      platform: window.deepScanAPI?.platform || 'win32',
+      osName: statusLabel,
+      osArch: 'x64',
+      cpuModel: statusLabel,
+      cpuCores: 0,
+      cpuThreads: 0,
+      cpuBaseSpeedGhz: null,
+      ramLabel: statusLabel,
+      ramModules: [],
+      disks: [],
+      primaryDiskLabel: statusLabel,
+      gpuModel: statusLabel,
+      gpuVramMb: null,
+      gpuDriverVersion: null,
+      motherboard: statusLabel,
+      biosVersion: statusLabel,
+      primaryNetName: statusLabel,
+      primaryNetType: 'Unknown',
+      primaryNetSpeedMbps: null,
+      hasBattery: false,
+      batteryPercent: null,
+      batteryCycleCount: null,
+    },
+    cpu: {
+      utilizationPct: null,
+      temperatureC: null,
+      temperatureAvailable: false,
+      currentSpeedGhz: null,
+      status: errorMessage ? 'Unavailable' : 'Scanning',
+    },
+    ram: {
+      utilizationPct: null,
+      usedGb: 0,
+      totalGb: 0,
+      availableGb: 0,
+      status: errorMessage ? 'Unavailable' : 'Scanning',
+    },
+    storage: {
+      utilizationPct: null,
+      volumes: [],
+      status: errorMessage ? 'Unavailable' : 'Scanning',
+    },
+    gpu: {
+      utilizationPct: null,
+      utilizationAvailable: false,
+      temperatureC: null,
+      temperatureAvailable: false,
+      status: errorMessage ? 'Unavailable' : 'Scanning',
+    },
+    network: {
+      connected: false,
+      interfaceName: statusLabel,
+      rxBytesPerSec: 0,
+      txBytesPerSec: 0,
+      status: errorMessage ? 'Unavailable' : 'Checking',
+    },
+    diagnostics: {
+      recentCrashesCount: 0,
+      unsignedDriversCount: 0,
+      driverUpdateNeeded: false,
+    },
+  };
 }
 
 let sampleTick = 0;
@@ -171,8 +243,9 @@ export async function fetchTelemetry(prev?: TelemetrySnapshot | null): Promise<T
   if (window.deepScanAPI?.getTelemetry) {
     try {
       return await window.deepScanAPI.getTelemetry();
-    } catch {
-      return createSampleTelemetry(prev);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'IPC telemetry error';
+      return createDetectingTelemetry(msg);
     }
   }
   return createSampleTelemetry(prev);
@@ -180,7 +253,40 @@ export async function fetchTelemetry(prev?: TelemetrySnapshot | null): Promise<T
 
 export async function fetchDeepDiscovery(telemetry: TelemetrySnapshot): Promise<DeepDiscoveryBundle> {
   if (window.deepScanAPI?.getDeepDiscovery) {
-    return window.deepScanAPI.getDeepDiscovery();
+    try {
+      return await window.deepScanAPI.getDeepDiscovery();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Discovery IPC failed';
+      return {
+        timestamp: Date.now(),
+        source: 'live',
+        entities: [],
+        sensors: [],
+        drivers: [],
+        events: [],
+        digital: {
+          timestamp: Date.now(),
+          source: 'live',
+          os: {
+            distro: telemetry.staticInfo.osName,
+            release: '',
+            build: '',
+            arch: telemetry.staticInfo.osArch,
+            uptimeSec: 0,
+            hypervisor: null,
+            secureBoot: 'unavailable',
+            tpm: 'Unavailable',
+          },
+          services: [],
+          processes: [],
+          startupItems: [],
+          installedApps: [],
+          runtimes: [],
+          limitations: [msg],
+        },
+        limitations: [msg],
+      };
+    }
   }
   const now = Date.now();
   return {
@@ -373,7 +479,22 @@ export async function fetchDeepDiscovery(telemetry: TelemetrySnapshot): Promise<
 
 export async function runDiagnosticScanClient(depth: ScanReport['depth']): Promise<ScanReport> {
   if (window.deepScanAPI?.runDiagnosticScan) {
-    return window.deepScanAPI.runDiagnosticScan(depth);
+    try {
+      return await window.deepScanAPI.runDiagnosticScan(depth);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Scan error';
+      return {
+        scanId: `err-${Date.now()}`,
+        depth,
+        startedAt: Date.now(),
+        completedAt: Date.now(),
+        checked: [],
+        unchecked: [],
+        unavailable: [msg],
+        findings: [],
+        source: 'live',
+      };
+    }
   }
   const now = Date.now();
   return {
@@ -401,7 +522,11 @@ export async function runDiagnosticScanClient(depth: ScanReport['depth']): Promi
 
 export async function fetchRootCauses(): Promise<RootCauseHypothesis[]> {
   if (window.deepScanAPI?.analyzeRootCauses) {
-    return window.deepScanAPI.analyzeRootCauses();
+    try {
+      return await window.deepScanAPI.analyzeRootCauses();
+    } catch {
+      return [];
+    }
   }
   return [
     {
@@ -420,7 +545,11 @@ export async function fetchRootCauses(): Promise<RootCauseHypothesis[]> {
 
 export async function fetchPredictions(): Promise<PredictionRecord[]> {
   if (window.deepScanAPI?.getPredictions) {
-    return window.deepScanAPI.getPredictions();
+    try {
+      return await window.deepScanAPI.getPredictions();
+    } catch {
+      return [];
+    }
   }
   return [
     {
@@ -439,7 +568,11 @@ export async function fetchPredictions(): Promise<PredictionRecord[]> {
 
 export async function fetchRepairCatalog(): Promise<RepairOperationSpec[]> {
   if (window.deepScanAPI?.getRepairCatalog) {
-    return window.deepScanAPI.getRepairCatalog();
+    try {
+      return await window.deepScanAPI.getRepairCatalog();
+    } catch {
+      return [];
+    }
   }
   return [
     {
@@ -459,7 +592,19 @@ export async function fetchRepairCatalog(): Promise<RepairOperationSpec[]> {
 
 export async function executeRepairClient(operationId: string, confirmed: boolean): Promise<RepairTransaction> {
   if (window.deepScanAPI?.executeRepair) {
-    return window.deepScanAPI.executeRepair(operationId, confirmed);
+    try {
+      return await window.deepScanAPI.executeRepair(operationId, confirmed);
+    } catch (err) {
+      return {
+        txId: `tx-${Date.now()}`,
+        operationId,
+        title: operationId,
+        status: 'failed',
+        output: err instanceof Error ? err.message : 'Repair IPC failed',
+        verificationResult: 'Aborted due to error',
+        createdAt: Date.now(),
+      };
+    }
   }
   return {
     txId: `tx-${Date.now()}`,
@@ -474,7 +619,17 @@ export async function executeRepairClient(operationId: string, confirmed: boolea
 
 export async function fetchNetworkDiagnostics(): Promise<NetworkDiagReport> {
   if (window.deepScanAPI?.runNetworkDiagnostics) {
-    return window.deepScanAPI.runNetworkDiagnostics();
+    try {
+      return await window.deepScanAPI.runNetworkDiagnostics();
+    } catch (err) {
+      return {
+        timestamp: Date.now(),
+        adapters: [],
+        dnsCheck: { target: 'example.com', resolved: false, latencyMs: null, addresses: [], error: 'IPC failed' },
+        gatewayCheck: { gatewayIp: null, reachable: null, latencyMs: null, note: 'Unavailable' },
+        diagnosis: err instanceof Error ? err.message : 'Network probe failed',
+      };
+    }
   }
   return {
     timestamp: Date.now(),
@@ -487,7 +642,11 @@ export async function fetchNetworkDiagnostics(): Promise<NetworkDiagReport> {
 
 export async function fetchSecurityPosture(): Promise<SecurityPostureReport> {
   if (window.deepScanAPI?.getSecurityPosture) {
-    return window.deepScanAPI.getSecurityPosture();
+    try {
+      return await window.deepScanAPI.getSecurityPosture();
+    } catch {
+      return { timestamp: Date.now(), platform: 'win32', source: 'live', checks: [] };
+    }
   }
   return {
     timestamp: Date.now(),
@@ -507,7 +666,11 @@ export async function fetchSecurityPosture(): Promise<SecurityPostureReport> {
 
 export async function runBenchmarkClient(category: BenchmarkResult['category']): Promise<BenchmarkResult> {
   if (window.deepScanAPI?.runBenchmark) {
-    return window.deepScanAPI.runBenchmark(category);
+    try {
+      return await window.deepScanAPI.runBenchmark(category);
+    } catch {
+      // fall through
+    }
   }
   const start = performance.now();
   let acc = 0;
@@ -527,7 +690,11 @@ export async function runBenchmarkClient(category: BenchmarkResult['category']):
 
 export async function fetchSystemChanges(): Promise<SystemChangeRecord[]> {
   if (window.deepScanAPI?.getSystemChanges) {
-    return window.deepScanAPI.getSystemChanges();
+    try {
+      return await window.deepScanAPI.getSystemChanges();
+    } catch {
+      return [];
+    }
   }
   return [];
 }
