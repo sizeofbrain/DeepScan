@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('deepScanAPI', {
   runNetworkDiagnostics: () => ipcRenderer.invoke('deepscan:run-network-diagnostics'),
   getSecurityPosture: () => ipcRenderer.invoke('deepscan:get-security-posture'),
   runBenchmark: (category) => ipcRenderer.invoke('deepscan:run-benchmark', category),
+  runStressTest: (category, durationSec) => ipcRenderer.invoke('deepscan:run-stress-test', { category, durationSec }),
   getBenchmarkHistory: () => ipcRenderer.invoke('deepscan:get-benchmark-history'),
   getSystemChanges: () => ipcRenderer.invoke('deepscan:get-system-changes'),
   getDbStats: () => ipcRenderer.invoke('deepscan:get-db-stats'),

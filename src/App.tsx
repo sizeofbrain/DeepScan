@@ -31,7 +31,12 @@ import {
 
 const INTELLIGENCE_ROUTES = new Set<NavPageId>([
   'hardware-explorer',
+  'devices',
   'sensors',
+  'diagnostics',
+  'stress-tests',
+  'storage-health',
+  'processes',
   'driver-intelligence',
   'kernel-system',
   'digital-components',

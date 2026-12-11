@@ -407,10 +407,71 @@ async function runRepeatableBenchmark(category, db = null) {
   return result;
 }
 
+
+async function runOptInStressTest(category, durationSec = 3, db = null) {
+  const fs = require('fs');
+  const path = require('path');
+  const now = Date.now();
+  const safeSec = Math.min(10, Math.max(1, Number(durationSec) || 3));
+  const benchId = `stress-${now}`;
+
+  if (category === 'storage-read') {
+    const tmpFile = path.join(os.tmpdir(), `deepscan-readtest-${now}.bin`);
+    const buf = Buffer.alloc(16 * 1024 * 1024, 0x3c);
+    fs.writeFileSync(tmpFile, buf);
+    const start = process.hrtime.bigint();
+    let totalBytes = 0;
+    for (let i = 0; i < 6; i++) {
+      const data = fs.readFileSync(tmpFile);
+      totalBytes += data.length;
+    }
+    const elapsedSec = Math.max(0.001, Number(process.hrtime.bigint() - start) / 1e9);
+    try { fs.unlinkSync(tmpFile); } catch {}
+    const mbPerSec = Number(((totalBytes / (1024 * 1024)) / elapsedSec).toFixed(1));
+    return {
+      benchId,
+      category: 'storage-seq',
+      metricName: 'Sequential Storage Read Throughput',
+      value: mbPerSec,
+      unit: 'MB/s',
+      methodology: `6x 16 MB sequential reads from temp file (${elapsedSec.toFixed(2)}s)`,
+      conditions: { tempDir: os.tmpdir(), note: 'OS page cache may accelerate repeated reads' },
+      createdAt: now,
+    };
+  }
+
+  if (category === 'memory') {
+    return runRepeatableBenchmark('memory', db);
+  }
+
+  // CPU bounded stress window
+  const endAt = Date.now() + safeSec * 1000;
+  let iterations = 0;
+  let acc = 0;
+  while (Date.now() < endAt) {
+    for (let i = 0; i < 500000; i++) {
+      acc += (i * 13) ^ (i >>> 2);
+    }
+    iterations += 500000;
+  }
+  const mOpsPerSec = Number((iterations / safeSec / 1e6).toFixed(1));
+  return {
+    benchId,
+    category: 'cpu-multi',
+    metricName: `CPU Sustained Load (${safeSec}s)`,
+    value: mOpsPerSec,
+    unit: 'M ops/sec',
+    methodology: `${(iterations / 1e6).toFixed(1)}M integer ops over ${safeSec}s (checksum ${acc & 0xffff})`,
+    conditions: { durationSec: safeSec, cores: os.cpus().length },
+    createdAt: now,
+  };
+}
+
 module.exports = {
   REPAIR_CATALOG,
   executeRepairOperation,
   runNetworkDiagnostics,
   getSecurityPosture,
   runRepeatableBenchmark,
+  runOptInStressTest,
 };

@@ -24,6 +24,7 @@ import {
   fetchSystemChanges,
   runBenchmarkClient,
   runDiagnosticScanClient,
+  runStressTestClient,
 } from '../services/hardwareClient';
 import { StatusDot, UtilizationBar } from '../components/common/Primitives';
 
@@ -48,6 +49,11 @@ export const IntelligencePages: React.FC<IntelligencePageProps> = ({ activePage,
   const [redactReport, setRedactReport] = useState(true);
   const [exportMsg, setExportMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [scanDepth, setScanDepth] = useState<ScanReport['depth']>('standard');
+  const [stressConsent, setStressConsent] = useState(false);
+  const [stressDuration, setStressDuration] = useState(3);
+  const [stressResult, setStressResult] = useState<BenchmarkResult | null>(null);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -575,6 +581,299 @@ export const IntelligencePages: React.FC<IntelligencePageProps> = ({ activePage,
               ))}
             </div>
           )}
+        </div>
+      </div>
+    );
+  }
+
+  if (activePage === 'devices') {
+    const devices = (discovery?.entities || []).filter(
+      (e) =>
+        !query ||
+        String(e.name || '').toLowerCase().includes(query) ||
+        String(e.deviceClass || '').toLowerCase().includes(query) ||
+        String(e.instanceId || '').toLowerCase().includes(query)
+    );
+    const selected = devices.find((d) => d.instanceId === selectedDeviceId) || devices[0] || null;
+    return (
+      <div className="subpage-container">
+        <div className="subpage-grid-2">
+          <div className="panel-card">
+            <div className="panel-card-header">
+              <h2 className="panel-card-title">Device Inventory ({devices.length})</h2>
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search device or ID..."
+                style={{
+                  background: 'var(--bg-control)',
+                  border: '1px solid var(--border-control)',
+                  color: 'var(--text-primary)',
+                  borderRadius: 8,
+                  padding: '6px 10px',
+                  fontSize: 12,
+                }}
+              />
+            </div>
+            <div className="spec-table" style={{ maxHeight: 420, overflowY: 'auto' }}>
+              {devices.map((d) => (
+                <button
+                  key={d.instanceId}
+                  type="button"
+                  onClick={() => setSelectedDeviceId(d.instanceId)}
+                  className="spec-row"
+                  style={{
+                    background: selected?.instanceId === d.instanceId ? 'rgba(16, 212, 142, 0.08)' : 'transparent',
+                    border: 'none',
+                    borderBottom: '1px solid rgba(255,255,255,0.04)',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    width: '100%',
+                    padding: '8px 6px',
+                  }}
+                >
+                  <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{d.name}</span>
+                  <span className="sample-badge">{d.deviceClass} • {d.status}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="panel-card">
+            <h2 className="panel-card-title">Device Details</h2>
+            {selected ? (
+              <div className="spec-table">
+                <div className="spec-row"><span className="spec-key">Name</span><span className="spec-val">{selected.name}</span></div>
+                <div className="spec-row"><span className="spec-key">Class</span><span className="spec-val">{selected.deviceClass}</span></div>
+                <div className="spec-row"><span className="spec-key">Manufacturer</span><span className="spec-val">{selected.manufacturer || 'Unavailable'}</span></div>
+                <div className="spec-row"><span className="spec-key">Instance ID</span><span className="spec-val" style={{ fontSize: 11 }}>{selected.instanceId}</span></div>
+                <div className="spec-row"><span className="spec-key">Parent Device</span><span className="spec-val">{selected.parentId || 'Root'}</span></div>
+                <div className="spec-row"><span className="spec-key">Driver</span><span className="spec-val">{selected.driverName || 'N/A'} {selected.driverVersion || ''}</span></div>
+                <div className="spec-row"><span className="spec-key">Data Source</span><span className="spec-val">{selected.dataSource}</span></div>
+              </div>
+            ) : (
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Select a device to inspect its topology and driver bindings.</div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (activePage === 'diagnostics') {
+    return (
+      <div className="subpage-container">
+        <div className="panel-card">
+          <div className="panel-card-header">
+            <h2 className="panel-card-title">Automated Diagnostic Scanner</h2>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <select
+                value={scanDepth}
+                onChange={(e) => setScanDepth(e.target.value as ScanReport['depth'])}
+                style={{
+                  background: 'var(--bg-control)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border-control)',
+                  borderRadius: 6,
+                  padding: '6px 10px',
+                  fontSize: 12,
+                }}
+              >
+                <option value="quick">Quick Scan</option>
+                <option value="standard">Standard Scan</option>
+                <option value="deep">Deep Scan</option>
+                <option value="custom">Custom Scan</option>
+              </select>
+              <button
+                type="button"
+                className="ds-btn primary"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  const res = await runDiagnosticScanClient(scanDepth);
+                  setScanReport(res);
+                  setBusy(false);
+                }}
+              >
+                {busy ? 'Scanning...' : 'Start Diagnostic Scan'}
+              </button>
+            </div>
+          </div>
+
+          {scanReport ? (
+            <div className="spec-table">
+              <div className="spec-row"><span className="spec-key">Scan ID</span><span className="spec-val">{scanReport.scanId} ({scanReport.depth})</span></div>
+              <div className="spec-row"><span className="spec-key">Checked</span><span className="spec-val">{scanReport.checked.join(', ') || 'None'}</span></div>
+              <div className="spec-row"><span className="spec-key">Unchecked</span><span className="spec-val">{scanReport.unchecked.join(', ') || 'None'}</span></div>
+              <div className="spec-row"><span className="spec-key">Unavailable</span><span className="spec-val">{scanReport.unavailable.join(', ') || 'None'}</span></div>
+              {scanReport.findings.map((f) => (
+                <div className="panel-card" key={f.findingId} style={{ background: 'var(--bg-card-elevated)' }}>
+                  <div className="panel-card-header">
+                    <strong>{f.title}</strong>
+                    <span className="sample-badge">{f.severity} • {Math.round(f.confidence * 100)}%</span>
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{f.evidence.join(' • ')}</div>
+                  <div style={{ fontSize: 12, color: 'var(--accent-emerald)' }}>{f.recommendation}</div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+              Select a scan depth and click Start Diagnostic Scan to inspect checked, unchecked, and unavailable subsystems.
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (activePage === 'stress-tests') {
+    return (
+      <div className="subpage-container">
+        <div className="panel-card">
+          <div className="panel-card-header">
+            <h2 className="panel-card-title">Opt-In Stress Tests</h2>
+            <span className="sample-badge">Thermally Bounded</span>
+          </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+            <input
+              type="checkbox"
+              checked={stressConsent}
+              onChange={(e) => setStressConsent(e.target.checked)}
+            />
+            I understand stress tests temporarily increase CPU, memory, or storage read load.
+          </label>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <select
+              value={stressDuration}
+              onChange={(e) => setStressDuration(Number(e.target.value))}
+              style={{
+                background: 'var(--bg-control)',
+                color: 'var(--text-primary)',
+                border: '1px solid var(--border-control)',
+                borderRadius: 6,
+                padding: '6px 10px',
+                fontSize: 12,
+              }}
+            >
+              <option value={2}>2 seconds</option>
+              <option value={3}>3 seconds</option>
+              <option value={5}>5 seconds</option>
+              <option value={10}>10 seconds</option>
+            </select>
+            <button
+              type="button"
+              className="ds-btn primary"
+              disabled={!stressConsent || busy}
+              onClick={async () => {
+                setBusy(true);
+                const r = await runStressTestClient('cpu', stressDuration);
+                setStressResult(r);
+                setBusy(false);
+              }}
+            >
+              {busy ? 'Running...' : 'Run CPU Stress Test'}
+            </button>
+            <button
+              type="button"
+              className="ds-btn"
+              disabled={!stressConsent || busy}
+              onClick={async () => {
+                setBusy(true);
+                const r = await runStressTestClient('storage-read', stressDuration);
+                setStressResult(r);
+                setBusy(false);
+              }}
+            >
+              Run Safe Storage Read Test
+            </button>
+          </div>
+          {stressResult && (
+            <div className="panel-card" style={{ background: 'var(--bg-card-elevated)' }}>
+              <div className="panel-card-header">
+                <strong>{stressResult.metricName}</strong>
+                <strong style={{ color: 'var(--accent-emerald)' }}>{stressResult.value} {stressResult.unit}</strong>
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{stressResult.methodology}</div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (activePage === 'storage-health') {
+    return (
+      <div className="subpage-container">
+        <div className="panel-card">
+          <h2 className="panel-card-title">Storage Health &amp; SMART Inventory</h2>
+          <div className="spec-table">
+            {telemetry.staticInfo.disks.length === 0 ? (
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>No physical disks enumerated yet.</div>
+            ) : (
+              telemetry.staticInfo.disks.map((d, i) => (
+                <div className="spec-row" key={i}>
+                  <div>
+                    <div style={{ fontWeight: 500 }}>{d.name}</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{d.type} • {d.interfaceType}</div>
+                  </div>
+                  <span className="sample-badge">
+                    SMART: {d.smartStatus} {d.temperatureC ? `• ${d.temperatureC}°C` : ''}
+                  </span>
+                </div>
+              ))
+            )}
+            {telemetry.storage.volumes.map((v, i) => (
+              <div key={`vol-${i}`} style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 6 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                  <span>{v.mount} ({v.type})</span>
+                  <span>{v.usedGb} GB / {v.sizeGb} GB ({v.usePct}%)</span>
+                </div>
+                <UtilizationBar percent={v.usePct} />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (activePage === 'processes') {
+    const procs = (discovery?.digital.processes || []).filter(
+      (p) => !query || String(p.name || '').toLowerCase().includes(query)
+    );
+    return (
+      <div className="subpage-container">
+        <div className="panel-card">
+          <div className="panel-card-header">
+            <h2 className="panel-card-title">Process &amp; Application Intelligence ({procs.length})</h2>
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Filter process name..."
+              style={{
+                background: 'var(--bg-control)',
+                border: '1px solid var(--border-control)',
+                color: 'var(--text-primary)',
+                borderRadius: 8,
+                padding: '6px 10px',
+                fontSize: 12,
+              }}
+            />
+          </div>
+          <div className="spec-table" style={{ maxHeight: 460, overflowY: 'auto' }}>
+            {procs.map((p) => (
+              <div className="spec-row" key={p.pid}>
+                <div>
+                  <div style={{ fontWeight: 500 }}>{p.name} (PID {p.pid})</div>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Parent PID: {p.parentPid} • State: {p.state}</div>
+                </div>
+                <span className="spec-val">{p.cpuPct}% CPU • {p.memMb} MB</span>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     );

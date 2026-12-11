@@ -16,6 +16,7 @@ const {
   runNetworkDiagnostics,
   getSecurityPosture,
   runRepeatableBenchmark,
+  runOptInStressTest,
 } = require('./repairs_netsec_bench.cjs');
 
 let mainWindow = null;
@@ -171,6 +172,13 @@ app.whenReady().then(async () => {
     const allowed = ['cpu-single', 'memory', 'network-latency'];
     const safeCategory = allowed.includes(category) ? category : 'cpu-single';
     return runRepeatableBenchmark(safeCategory, db);
+  });
+
+  ipcMain.handle('deepscan:run-stress-test', async (_event, payload) => {
+    const allowed = ['cpu', 'memory', 'storage-read'];
+    const safeCat = allowed.includes(payload?.category) ? payload.category : 'cpu';
+    const safeSec = Math.min(10, Math.max(1, Number(payload?.durationSec) || 3));
+    return runOptInStressTest(safeCat, safeSec, db);
   });
 
   ipcMain.handle('deepscan:get-benchmark-history', async () => {

@@ -24,18 +24,23 @@ const THEME_OPTIONS: Array<{ id: ThemeId; label: string; primary: string; second
 ];
 
 const INTELLIGENCE_ITEMS: Array<[NavPageId, string]> = [
-  ['hardware-explorer', 'Hardware Explorer'],
+  ['hardware-explorer', 'Hardware'],
+  ['devices', 'Devices'],
   ['sensors', 'Sensors'],
-  ['driver-intelligence', 'Driver Intelligence'],
-  ['kernel-system', 'Kernel & System'],
+  ['driver-intelligence', 'Drivers'],
+  ['diagnostics', 'Diagnostics'],
+  ['stress-tests', 'Stress Tests'],
+  ['storage-health', 'Storage Health'],
+  ['network-analyzer', 'Network'],
+  ['processes', 'Processes'],
+  ['kernel-system', 'Event Timeline'],
   ['digital-components', 'Digital Components'],
-  ['network-analyzer', 'Network Analyzer'],
   ['root-cause', 'Root Cause'],
   ['failure-prediction', 'Predictions'],
   ['repair-center', 'Repair Center'],
   ['benchmark-lab', 'Benchmark Lab'],
   ['system-changes', 'System Changes'],
-  ['security-center', 'Security Center'],
+  ['security-center', 'Security'],
   ['reports', 'Reports'],
 ];
 

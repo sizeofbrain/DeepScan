@@ -688,6 +688,20 @@ export async function runBenchmarkClient(category: BenchmarkResult['category']):
   };
 }
 
+export async function runStressTestClient(
+  category: 'cpu' | 'memory' | 'storage-read',
+  durationSec: number
+): Promise<BenchmarkResult> {
+  if (window.deepScanAPI?.runStressTest) {
+    try {
+      return await window.deepScanAPI.runStressTest(category, durationSec);
+    } catch {
+      // fall through
+    }
+  }
+  return runBenchmarkClient(category === 'memory' ? 'memory' : 'cpu-single');
+}
+
 export async function fetchSystemChanges(): Promise<SystemChangeRecord[]> {
   if (window.deepScanAPI?.getSystemChanges) {
     try {

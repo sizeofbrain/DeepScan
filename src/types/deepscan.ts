@@ -7,7 +7,12 @@ export type NavPageId =
   | 'mypc-gpu'
   | 'mypc-network'
   | 'hardware-explorer'
+  | 'devices'
   | 'sensors'
+  | 'diagnostics'
+  | 'stress-tests'
+  | 'storage-health'
+  | 'processes'
   | 'driver-intelligence'
   | 'kernel-system'
   | 'digital-components'
@@ -456,6 +461,7 @@ declare global {
       runNetworkDiagnostics?: () => Promise<NetworkDiagReport>;
       getSecurityPosture?: () => Promise<SecurityPostureReport>;
       runBenchmark?: (category: BenchmarkResult['category']) => Promise<BenchmarkResult>;
+      runStressTest?: (category: 'cpu' | 'memory' | 'storage-read', durationSec: number) => Promise<BenchmarkResult>;
       getBenchmarkHistory?: () => Promise<BenchmarkResult[]>;
       getSystemChanges?: () => Promise<SystemChangeRecord[]>;
       getDbStats?: () => Promise<{ schemaVersion: number; dbPath: string; counts: Record<string, number> }>;
